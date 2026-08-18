@@ -1,0 +1,9 @@
+.venv/
+.packages/
+__pycache__/
+.pytest_cache/
+.streamlit/secrets.toml
+.cache/
+dados_privados/
+*EXCEL_REL_MES_A_MES_VENDEDOR*.xls
+*.pyc
