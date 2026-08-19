@@ -8,7 +8,7 @@ import streamlit as st
 from scipy.stats import norm, expon
 
 import minhastats as ms
-from data_sources import (carregar_argus, carregar_uci, carregar_vendas_academicas,
+from data_sources import (carregar_argus, carregar_resumo_argus, carregar_uci, carregar_vendas_academicas,
                           relacionar_vendas_argus, pasta_argus_configurada)
 
 st.set_page_config(page_title="Laboratório Estatístico | Grupo Império", page_icon="📊", layout="wide")
@@ -31,7 +31,7 @@ st.caption("Equipe TI Império · Sara Martins Oliveira de Sousa · RA 72650204"
 
 @st.cache_data(ttl=300, show_spinner="Atualizando os dados...")
 def obter_dados(fonte):
-    return carregar_uci() if fonte == "Dataset público UCI" else carregar_argus()
+    return carregar_uci() if fonte == "Dataset público UCI" else carregar_resumo_argus()
 
 fontes = ["Dataset público UCI"]
 if pasta_argus_configurada(): fontes.append("Relatórios privados Argus")
@@ -46,42 +46,70 @@ except Exception as erro:
 
 numericas = [c for c in df.select_dtypes(include="number").columns if not c.lower().startswith("id")]
 categoricas = list(df.select_dtypes(exclude="number").columns)
-st.sidebar.metric("Registros", f"{len(df):,}".replace(",", "."))
+total_exibido = df.attrs.get("total_registros", len(df))
+st.sidebar.metric("Registros", f"{total_exibido:,}".replace(",", "."))
 st.sidebar.caption("Atualização automática a cada 5 minutos; botão para atualização imediata.")
 
-abas = ["Dados", "Descritiva", "Simulações", "Distribuições", "Regressão", "Descobertas"]
 if fonte == "Relatórios privados Argus":
-    abas.insert(1, "Painel operacional")
-tabs = st.tabs(abas)
-inicio = tabs[0]
-descritiva, simulacoes, distribuicoes, regressao, descobertas = tabs[-5:]
-operacional = tabs[1] if fonte == "Relatórios privados Argus" else None
+    inicio, operacional = st.tabs(["Dados", "Painel operacional"])
+    descritiva = simulacoes = distribuicoes = regressao = descobertas = None
+else:
+    inicio, descritiva, simulacoes, distribuicoes, regressao, descobertas = st.tabs([
+        "Dados", "Descritiva", "Simulações", "Distribuições", "Regressão", "Descobertas"
+    ])
+    operacional = None
 
 with inicio:
     st.subheader("Visão geral")
     a, b, c = st.columns(3)
-    a.metric("Linhas", len(df)); b.metric("Variáveis numéricas", len(numericas)); c.metric("Variáveis categóricas", len(categoricas))
+    a.metric("Registros", total_exibido); b.metric("Variáveis numéricas", len(numericas)); c.metric("Variáveis categóricas", len(categoricas))
     st.dataframe(df.drop(columns=["arquivo_origem"], errors="ignore").head(100), width="stretch")
     st.info("Na entrega acadêmica é utilizada a base pública Bank Marketing da UCI. A fonte Argus permanece privada.")
 
 if operacional is not None:
     with operacional:
         st.subheader("Operação de ligações — atualização automática")
-        humanas = df[df["usuarioOperador"].astype(str).str.upper() != "DISCADOR"]
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Ligações humanas", f"{len(humanas):,}".replace(",", "."))
-        c2.metric("Operadores", humanas["usuarioOperador"].nunique())
-        c3.metric("Duração média", f"{humanas['tempoSegundos'].mean():.0f} s")
-        c4.metric("Regiões", humanas["regiao"].nunique())
-        ranking = humanas.groupby("usuarioOperador").agg(ligacoes=("idLigacao", "count"), duracao_media=("tempoSegundos", "mean")).reset_index().sort_values("ligacoes", ascending=False)
+        datas_validas = df["data_ligacao"].dropna()
+        inicio_padrao, fim_padrao = datas_validas.min().date(), datas_validas.max().date()
+        periodo = st.date_input("Período analisado", value=(inicio_padrao, fim_padrao), min_value=inicio_padrao, max_value=fim_padrao)
+        if isinstance(periodo, (tuple, list)) and len(periodo) == 2:
+            inicio, fim = pd.Timestamp(periodo[0]), pd.Timestamp(periodo[1]) + pd.Timedelta(days=1)
+            operacao = df[(df["data_ligacao"] >= inicio) & (df["data_ligacao"] < fim)]
+        else:
+            operacao = df
+        humanas = operacao[operacao["usuarioOperador"].astype(str).str.upper() != "DISCADOR"]
+        total_ligacoes = int(operacao["ligacoes"].sum())
+        total_humanas = int(humanas["ligacoes"].sum())
+        duracao_media = humanas["tempo_total_segundos"].sum() / total_humanas if total_humanas else 0
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Total de ligações", f"{total_ligacoes:,}".replace(",", "."))
+        c2.metric("Ligações humanas", f"{total_humanas:,}".replace(",", "."))
+        c3.metric("Operadores", humanas["usuarioOperador"].nunique())
+        c4.metric("Duração média", f"{duracao_media:.0f} s")
+        c5.metric("Regiões", operacao["regiao"].nunique())
+
+        mensal_total = operacao.groupby("mes_referencia")["ligacoes"].sum().rename("total").reset_index()
+        mensal_humanas = humanas.groupby("mes_referencia")["ligacoes"].sum().rename("humanas").reset_index()
+        mensal = mensal_total.merge(mensal_humanas, on="mes_referencia", how="left").fillna(0)
+        mensal_longo = mensal.melt(id_vars="mes_referencia", value_vars=["total", "humanas"], var_name="tipo", value_name="ligacoes")
+        st.plotly_chart(px.line(mensal_longo, x="mes_referencia", y="ligacoes", color="tipo", markers=True, title="Evolução mensal das ligações", color_discrete_map={"total":"#D4AF37", "humanas":"#F7F7F7"}), width="stretch")
+
+        ranking = humanas.groupby("usuarioOperador").agg(ligacoes=("ligacoes", "sum"), tempo_total=("tempo_total_segundos", "sum")).reset_index()
+        ranking["duracao_media"] = ranking["tempo_total"] / ranking["ligacoes"]
+        ranking = ranking.sort_values("ligacoes", ascending=False)
         esquerda, direita = st.columns(2)
-        esquerda.plotly_chart(px.bar(ranking, x="usuarioOperador", y="ligacoes", title="Ligações por operador", color_discrete_sequence=["#D4AF37"]), width="stretch")
-        regiao = humanas.groupby("regiao").size().reset_index(name="ligacoes")
+        esquerda.plotly_chart(px.bar(ranking.head(20), x="usuarioOperador", y="ligacoes", title="20 operadores com mais ligações humanas", color_discrete_sequence=["#D4AF37"]), width="stretch")
+        regiao = operacao.groupby("regiao")["ligacoes"].sum().reset_index().sort_values("ligacoes", ascending=False)
         direita.plotly_chart(px.bar(regiao, x="regiao", y="ligacoes", title="Ligações por região", color_discrete_sequence=["#D4AF37"]), width="stretch")
-        resultado = humanas["resultadoLigacao"].fillna("Não informado").value_counts().head(12).reset_index()
-        resultado.columns = ["resultado", "ligacoes"]
+        resultado = humanas.assign(resultado=humanas["resultadoLigacao"].fillna("Não informado")).groupby("resultado")["ligacoes"].sum().nlargest(12).reset_index()
         st.plotly_chart(px.bar(resultado, x="ligacoes", y="resultado", orientation="h", title="Principais resultados das ligações", color_discrete_sequence=["#D4AF37"]), width="stretch")
+        erros = df.attrs.get("erros_leitura", [])
+        if erros:
+            st.warning(f"{len(erros)} arquivo(s) não puderam ser lidos. Consulte o administrador do painel.")
         st.caption("Este painel não usa a planilha manual de vendas. Ele é atualizado somente pelos novos relatórios Argus encontrados na pasta configurada.")
+
+if fonte == "Relatórios privados Argus":
+    st.stop()
 
 with descritiva:
     tipo = st.radio("Tipo de variável", ["Numérica", "Categórica"], horizontal=True)
@@ -93,9 +121,10 @@ with descritiva:
         modas = ms.moda(valores)
         tabela = pd.DataFrame({"Medida":["Média","Mediana","Moda","Amplitude","Variância amostral","Desvio-padrão amostral","Q1","Q3","CV (%)"],
           "Valor":[ms.media(valores),ms.mediana(valores),modas[0],ms.amplitude(valores),ms.variancia(valores),ms.desvio_padrao(valores),q1,q3,ms.coeficiente_variacao(valores)]})
+        amostra_grafico = df[[col]].dropna().sample(min(50000, len(valores)), random_state=42)
         l, r = st.columns(2); l.dataframe(tabela, hide_index=True, width="stretch")
-        l.plotly_chart(px.histogram(df, x=col, nbins=30, title="Histograma"), width="stretch")
-        r.plotly_chart(px.box(df, y=col, title="Boxplot"), width="stretch")
+        l.plotly_chart(px.histogram(amostra_grafico, x=col, nbins=30, title="Histograma"), width="stretch")
+        r.plotly_chart(px.box(amostra_grafico, y=col, title="Boxplot"), width="stretch")
         outliers = sum(v < limite_i or v > limite_s for v in valores)
         assimetria = "à direita" if ms.media(valores) > ms.mediana(valores) else "à esquerda" if ms.media(valores) < ms.mediana(valores) else "aproximadamente simétrica"
         st.write(f"Foram detectados **{outliers} outliers** pela regra do IQR. A relação entre média e mediana sugere distribuição **{assimetria}**.")
@@ -107,42 +136,77 @@ with descritiva:
         freq = df[col].fillna("Ausente").astype(str).value_counts().reset_index()
         freq.columns = ["Categoria", "Frequência"]
         freq["Frequência relativa (%)"] = freq["Frequência"] / freq["Frequência"].sum() * 100
-        st.dataframe(freq, hide_index=True); st.plotly_chart(px.bar(freq.head(20), x="Categoria", y="Frequência"), width="stretch")
+        st.dataframe(freq, hide_index=True)
+        grafico_cat = freq.head(20)
+        a, b = st.columns(2)
+        a.plotly_chart(px.bar(grafico_cat, x="Categoria", y="Frequência", title="Frequência por categoria"), width="stretch")
+        if len(freq) <= 10:
+            b.plotly_chart(px.pie(freq, names="Categoria", values="Frequência", title="Participação relativa"), width="stretch")
+        else:
+            b.info("O gráfico de pizza é omitido quando há mais de 10 categorias para preservar a legibilidade.")
 
 with simulacoes:
     st.subheader("Lei dos Grandes Números")
     n = st.slider("Número de lançamentos", 100, 10000, 2000, 100)
-    rng = np.random.default_rng(42); moedas = rng.integers(0, 2, n)
-    acumulada = np.cumsum(moedas) / np.arange(1, n+1)
-    fig = go.Figure([go.Scatter(y=acumulada, name="Frequência de cara"), go.Scatter(y=[.5]*n, name="Probabilidade teórica")])
+    repeticoes_lgn = st.slider("Número de experimentos", 1, 20, 5)
+    semente = st.number_input("Semente aleatória", min_value=0, value=42, step=1)
+    rng = np.random.default_rng(int(semente)); fig = go.Figure()
+    for indice in range(repeticoes_lgn):
+        moedas = rng.integers(0, 2, n)
+        acumulada = np.cumsum(moedas) / np.arange(1, n+1)
+        fig.add_scatter(y=acumulada, name=f"Experimento {indice + 1}", opacity=.65)
+    fig.add_scatter(y=[.5]*n, name="Probabilidade teórica", line={"color":"#D4AF37", "width":3})
     st.plotly_chart(fig, width="stretch")
+    st.write("À medida que o número de lançamentos aumenta, as frequências relativas tendem a se aproximar da probabilidade teórica de 0,5.")
     st.subheader("Teorema Central do Limite")
     col = st.selectbox("Variável do dataset", numericas, key="tcl")
     tamanho = st.slider("Tamanho da amostra", 2, 200, 30); repeticoes = st.slider("Número de amostras", 100, 5000, 1000, 100)
     base = df[col].dropna().astype(float).to_numpy(); medias=[]
     for _ in range(repeticoes): medias.append(ms.media(rng.choice(base, tamanho, replace=True).tolist()))
-    st.plotly_chart(px.histogram(x=medias, nbins=35, labels={"x":"Médias amostrais"}), width="stretch")
-    st.write(f"Média original: **{ms.media(base):.3f}** · Média das médias: **{ms.media(medias):.3f}**")
+    media_medias = ms.media(medias); desvio_medias = ms.desvio_padrao(medias, amostral=False)
+    eixo = np.linspace(min(medias), max(medias), 250)
+    fig_tcl = go.Figure()
+    fig_tcl.add_histogram(x=medias, nbinsx=35, histnorm="probability density", name="Médias amostrais")
+    fig_tcl.add_scatter(x=eixo, y=norm.pdf(eixo, media_medias, desvio_medias), name="Normal de referência", line={"color":"#D4AF37"})
+    st.plotly_chart(fig_tcl, width="stretch")
+    st.write(f"Média original: **{ms.media(base):.3f}** · Média das médias: **{media_medias:.3f}** · Desvio das médias: **{desvio_medias:.3f}**")
+    st.write("Ao aumentar o tamanho da amostra, a distribuição das médias tende a ficar mais concentrada e próxima da forma Normal prevista pelo TCL.")
 
 with distribuicoes:
     col = st.selectbox("Variável contínua", numericas, key="dist")
     dados = df[col].dropna().astype(float).to_numpy(); positivos = dados[dados >= 0]
     x = np.linspace(float(np.min(dados)), float(np.percentile(dados, 99)), 300)
     mu, sigma = ms.media(dados), ms.desvio_padrao(dados, amostral=False)
-    fig = go.Figure(); fig.add_histogram(x=dados, histnorm="probability density", nbinsx=40, name="Dados", opacity=.55)
+    dados_grafico = np.random.default_rng(42).choice(dados, min(50000, len(dados)), replace=False)
+    fig = go.Figure(); fig.add_histogram(x=dados_grafico, histnorm="probability density", nbinsx=40, name="Dados", opacity=.55)
     fig.add_scatter(x=x, y=norm.pdf(x, mu, sigma), name=f"Normal (μ={mu:.2f}, σ={sigma:.2f})")
     if len(positivos):
         escala = ms.media(positivos); fig.add_scatter(x=x[x>=0], y=expon.pdf(x[x>=0], scale=escala), name=f"Exponencial (escala={escala:.2f})")
     st.plotly_chart(fig, width="stretch")
-    st.write("Compare visualmente os picos, as caudas e a simetria. Proximidade visual não prova ajuste perfeito.")
+    ordenados = np.sort(dados_grafico)
+    ecdf_superior = np.arange(1, len(ordenados) + 1) / len(ordenados)
+    ecdf_inferior = np.arange(0, len(ordenados)) / len(ordenados)
+    cdf_normal = norm.cdf(ordenados, mu, sigma)
+    d_normal = max(np.max(ecdf_superior - cdf_normal), np.max(cdf_normal - ecdf_inferior))
+    texto_ajuste = f"Distância KS descritiva da Normal: **{d_normal:.3f}**."
+    if len(positivos) == len(dados):
+        cdf_exp = expon.cdf(ordenados, scale=ms.media(positivos))
+        d_exp = max(np.max(ecdf_superior - cdf_exp), np.max(cdf_exp - ecdf_inferior))
+        texto_ajuste += f" Distância da Exponencial: **{d_exp:.3f}**. Neste comparativo, a menor distância indica maior proximidade empírica."
+    st.write(texto_ajuste)
+    st.caption("As distâncias são descritivas porque os parâmetros foram estimados na própria amostra; não constituem, isoladamente, prova de ajuste perfeito.")
 
 with regressao:
     xcol = st.selectbox("Variável X", numericas, key="rx"); ycol = st.selectbox("Variável Y", numericas, index=min(1,len(numericas)-1), key="ry")
     pares = df[[xcol,ycol]].dropna(); xs, ys = pares[xcol].astype(float).tolist(), pares[ycol].astype(float).tolist()
     try:
         intercepto, inclinacao, r2 = ms.regressao_linear(xs,ys); correlacao=ms.correlacao_pearson(xs,ys)
-        fig=px.scatter(pares,x=xcol,y=ycol,opacity=.35); linha_x=[min(xs),max(xs)]; fig.add_scatter(x=linha_x,y=[intercepto+inclinacao*v for v in linha_x],name="Reta")
+        pares_grafico = pares.sample(min(10000, len(pares)), random_state=42)
+        fig=px.scatter(pares_grafico,x=xcol,y=ycol,opacity=.35); linha_x=[min(xs),max(xs)]; fig.add_scatter(x=linha_x,y=[intercepto+inclinacao*v for v in linha_x],name="Reta")
         st.plotly_chart(fig,width="stretch"); st.write(f"**ŷ = {intercepto:.4f} + {inclinacao:.4f}x** · Pearson: **{correlacao:.4f}** · R²: **{r2:.4f}**")
+        intensidade = "forte" if abs(correlacao) >= .7 else "moderada" if abs(correlacao) >= .4 else "fraca"
+        sentido = "positiva" if inclinacao > 0 else "negativa" if inclinacao < 0 else "nula"
+        st.write(f"A inclinação indica que, para cada unidade adicional de **{xcol}**, a estimativa de **{ycol}** varia {inclinacao:.4f} unidade(s). A associação linear é **{intensidade} e {sentido}**; o modelo explica aproximadamente **{r2 * 100:.1f}%** da variação observada em Y.")
         entrada=st.number_input("Digite X para prever Y",value=float(ms.media(xs))); st.metric("Predição de Ŷ",f"{intercepto+inclinacao*entrada:.4f}")
         st.warning("Correlação não implica causalidade. A predição é uma estimativa descritiva dentro do contexto observado.")
     except ValueError as erro: st.warning(str(erro))
@@ -181,7 +245,7 @@ with descobertas:
         if venda:
             try:
                 vendas = carregar_vendas_academicas(venda)
-                relacao = relacionar_vendas_argus(carregar_argus(), vendas)
+                relacao = relacionar_vendas_argus(carregar_resumo_argus(), vendas)
                 st.dataframe(relacao.drop(columns=["vendedor_normalizado"], errors="ignore"), width="stretch", hide_index=True)
                 validos = relacao.dropna(subset=["ligacoes", "producao_reais"])
                 if len(validos) >= 2:

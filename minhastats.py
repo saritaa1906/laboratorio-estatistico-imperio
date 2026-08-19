@@ -11,11 +11,13 @@ def _numeros(valores):
 
 
 def media(valores):
+    """Calcula a média aritmética."""
     dados = _numeros(valores)
     return sum(dados) / len(dados)
 
 
 def mediana(valores):
+    """Calcula a mediana após ordenar os valores."""
     dados = sorted(_numeros(valores))
     n = len(dados)
     meio = n // 2
@@ -23,6 +25,7 @@ def mediana(valores):
 
 
 def moda(valores):
+    """Retorna todas as modas, em ordem crescente."""
     dados = _numeros(valores)
     contagens = {}
     for valor in dados:
@@ -32,11 +35,13 @@ def moda(valores):
 
 
 def amplitude(valores):
+    """Calcula máximo menos mínimo."""
     dados = _numeros(valores)
     return max(dados) - min(dados)
 
 
 def variancia(valores, amostral=True):
+    """Calcula variância amostral (n-1) ou populacional (n)."""
     dados = _numeros(valores)
     divisor = len(dados) - 1 if amostral else len(dados)
     if divisor <= 0:
@@ -46,6 +51,7 @@ def variancia(valores, amostral=True):
 
 
 def desvio_padrao(valores, amostral=True):
+    """Calcula a raiz quadrada da variância."""
     return sqrt(variancia(valores, amostral=amostral))
 
 
@@ -62,10 +68,12 @@ def percentil(valores, p):
 
 
 def quartis(valores):
+    """Retorna primeiro, segundo e terceiro quartis."""
     return percentil(valores, 25), percentil(valores, 50), percentil(valores, 75)
 
 
 def coeficiente_variacao(valores, amostral=True):
+    """Calcula o coeficiente de variação percentual."""
     centro = media(valores)
     if centro == 0:
         raise ValueError("O coeficiente de variação é indefinido para média zero.")
@@ -73,6 +81,7 @@ def coeficiente_variacao(valores, amostral=True):
 
 
 def covariancia(x, y, amostral=True):
+    """Calcula covariância amostral ou populacional entre pares."""
     xs, ys = _numeros(x), _numeros(y)
     if len(xs) != len(ys):
         raise ValueError("As variáveis devem ter o mesmo tamanho.")
@@ -84,6 +93,7 @@ def covariancia(x, y, amostral=True):
 
 
 def correlacao_pearson(x, y):
+    """Calcula o coeficiente de correlação linear de Pearson."""
     sx, sy = desvio_padrao(x), desvio_padrao(y)
     if sx == 0 or sy == 0:
         raise ValueError("Correlação é indefinida para variável constante.")
@@ -91,6 +101,7 @@ def correlacao_pearson(x, y):
 
 
 def regressao_linear(x, y):
+    """Retorna intercepto, inclinação e R² pelos mínimos quadrados."""
     xs, ys = _numeros(x), _numeros(y)
     if len(xs) != len(ys) or len(xs) < 2:
         raise ValueError("A regressão exige ao menos dois pares de mesmo tamanho.")
@@ -105,4 +116,3 @@ def regressao_linear(x, y):
     residuos = sum((real - previsto) ** 2 for real, previsto in zip(ys, previstos))
     r2 = 1 - residuos / total if total else 1.0
     return intercepto, inclinacao, r2
-
