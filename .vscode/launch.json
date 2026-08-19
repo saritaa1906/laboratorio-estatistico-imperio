@@ -8,16 +8,6 @@
       "module": "streamlit",
       "args": ["run", "app.py"],
       "console": "integratedTerminal"
-    },
-    {
-      "name": "Laboratório interno (Argus)",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "streamlit",
-      "args": ["run", "app.py"],
-      "envFile": "${workspaceFolder}/.env",
-      "console": "integratedTerminal"
     }
   ]
 }
-

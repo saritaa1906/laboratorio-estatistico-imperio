@@ -42,7 +42,7 @@ streamlit run app.py
 1. Instale o [Visual Studio Code](https://code.visualstudio.com/) e a extensão oficial **Python**.
 2. No VS Code, escolha **Arquivo → Abrir Pasta** e abra esta pasta do projeto.
 3. Abra um terminal integrado e execute os comandos de instalação acima.
-4. Pressione `F5` e escolha **Laboratório acadêmico** ou **Laboratório interno (Argus)**.
+4. Pressione `F5` e escolha **Laboratório acadêmico**.
 5. Use o painel **Testing** do VS Code para executar os testes.
 
 O arquivo `.env` guarda apenas a configuração privada do computador e é ignorado pelo GitHub. Use `.env.example` como modelo em outras máquinas.
