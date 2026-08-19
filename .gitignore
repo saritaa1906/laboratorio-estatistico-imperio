@@ -7,3 +7,4 @@ __pycache__/
 dados_privados/
 *EXCEL_REL_MES_A_MES_VENDEDOR*.xls
 *.pyc
+.env
